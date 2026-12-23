@@ -35,3 +35,4 @@ bun-debug.log*
 Thumbs.db
 coverage
 .cache
+/freebuff-sites-build/
