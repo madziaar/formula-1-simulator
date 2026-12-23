@@ -1,9 +1,10 @@
 // Strips files the Sites uploader refuses (hidden files and source maps)
 // and guarantees ./dist/worker/index.js exists for deploy.json.
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const distDir = new URL('../dist', import.meta.url).pathname
+const distDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist')
 const candidates = [join(distDir, 'apex_gp'), join(distDir, 'apex-gp')]
 const targetWorkerDir = join(distDir, 'worker')
 
