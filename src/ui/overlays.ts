@@ -24,7 +24,7 @@ import type {
 } from '../game/types'
 import type { LeaderboardPage } from '../sdk/freebuff-game-sdk'
 import { circuitFacts, drawCircuit, fitCircuit } from './circuit-map'
-import { iconSvg } from './icons'
+import { iconSvg, type IconName } from './icons'
 
 export interface OverlayCallbacks {
   onPlayQuick: (trackId: TrackId, laps: number) => void
@@ -38,6 +38,7 @@ export interface OverlayCallbacks {
   onJoinFriendRoom: (code: string, withBots: boolean) => void
   onToggleFullscreen: () => void
   onToggleMute: () => void
+  onSetSetting: (patch: Partial<PlayerProfile['settings']>) => void
   onEditNickname: (name: string) => void
   onSelectConstructor: (id: ConstructorId) => void
   onUnlockConstructor: (id: ConstructorId) => void
@@ -120,6 +121,15 @@ const METRIC_TABS: ReadonlyArray<[BoardMetric, string]> = [
 /** Boards are re-read at most this often while the player flips tabs and circuits. */
 const BOARD_CACHE_MS = 30_000
 
+type TitlePage = 'home' | 'modes' | 'quick' | 'timetrial' | 'season' | 'friends' | 'records' | 'options'
+
+interface TitleParams {
+  profile: PlayerProfile
+  playerHandle: string
+  authenticated: boolean
+  onlineCount: number
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 }
@@ -137,6 +147,9 @@ export class GameOverlays {
   private boardEl: HTMLDivElement | null = null
   private boardProfile: PlayerProfile | null = null
   private boardRequest = 0
+  private titlePage: TitlePage = 'home'
+  private titleParams: TitleParams | null = null
+  private dockMuteBtn: HTMLButtonElement | null = null
 
   constructor(private cb: OverlayCallbacks) {
     this.toastEl.className = 'toast hidden'
@@ -183,23 +196,41 @@ export class GameOverlays {
     this.container.appendChild(ov)
   }
 
-  /** Renders the Title Screen over the live animated 3D street showcase using Freebuff matte islands. */
-  renderTitleScreen(params: {
-    profile: PlayerProfile
-    playerHandle: string
-    authenticated: boolean
-    onlineCount: number
-  }): void {
+  /** Rebuilds the title screen from the last params and the current page. */
+  private showTitle(): void {
+    if (this.titleParams) this.renderTitleScreen(this.titleParams)
+  }
+
+  /** Jumps to a title sub-page (or back to the hub). */
+  private goTitle(page: TitlePage): void {
+    this.titlePage = page
+    this.showTitle()
+  }
+
+  /** Puts the title screen back on the hub, e.g. after a race or the garage. */
+  resetTitleNavigation(): void {
+    this.titlePage = 'home'
+  }
+
+  /** Renders the title screen over the live animated 3D showcase: a hub plus sub-pages. */
+  renderTitleScreen(params: TitleParams): void {
+    this.titleParams = params
     this.clearScreen()
+    const wrap = document.createElement('div')
+    wrap.className = this.titlePage === 'home' ? 'menu-overlay' : 'menu-overlay menu-subpage'
+    wrap.append(this.buildMenuTopBar(params))
+    if (this.titlePage === 'home') this.renderMenuHome(wrap, params)
+    else this.renderMenuSub(wrap, params)
+    this.container.appendChild(wrap)
+    if (this.titlePage === 'records') void this.loadBoard()
+  }
+
+  /** Shared top bar: cover-art logo left, profile island and utility dock right. */
+  private buildMenuTopBar(params: TitleParams): HTMLDivElement {
     const { profile, playerHandle, authenticated, onlineCount } = params
     const curConstructor = CONSTRUCTOR_MAP[profile.selectedConstructor] ?? CONSTRUCTOR_MAP.apex
-    const daily = profile.dailyContract
-    const dailyTrack = TRACK_DEF_MAP[daily.trackId]
+    this.dockMuteBtn = null
 
-    const wrap = document.createElement('div')
-    wrap.className = 'title-overlay'
-
-    // Grid: title lockup and profile on top, leaderboard bottom-left, launch rail on the right
     const topBar = document.createElement('div')
     topBar.className = 'title-top-bar'
 
@@ -240,7 +271,6 @@ export class GameOverlays {
 
     profIsland.append(nameInput, teamBadge, cr, online)
 
-    // Raised dock with flat icon controls (no ledge inside a ledge)
     const utilityDock = document.createElement('div')
     utilityDock.className = 'fb-dock'
 
@@ -255,36 +285,197 @@ export class GameOverlays {
     const muteBtn = document.createElement('button')
     muteBtn.type = 'button'
     muteBtn.className = 'fb-dock-btn icon-only'
-    muteBtn.title = profile.settings.muted ? 'Unmute audio' : 'Mute audio'
-    muteBtn.setAttribute('aria-label', muteBtn.title)
-    muteBtn.innerHTML = iconSvg(profile.settings.muted ? 'volumeX' : 'volume2', 15)
+    this.dockMuteBtn = muteBtn
+    this.syncDockMute(profile)
     muteBtn.onclick = () => {
       this.cb.onToggleMute()
-      muteBtn.innerHTML = iconSvg(profile.settings.muted ? 'volumeX' : 'volume2', 15)
-      muteBtn.title = profile.settings.muted ? 'Unmute audio' : 'Mute audio'
+      this.syncDockMute(profile)
     }
 
     const sep = document.createElement('span')
     sep.className = 'fb-dock-sep'
     utilityDock.append(fsBtn, sep, muteBtn)
-
     rightControls.append(profIsland, utilityDock)
     topBar.append(brand, rightControls)
+    return topBar
+  }
 
-    // Bottom Launch Dialog Island
-    const bottomDock = document.createElement('div')
-    bottomDock.className = 'title-bottom-dock pointer-on'
+  private syncDockMute(profile: PlayerProfile): void {
+    const btn = this.dockMuteBtn
+    if (!btn) return
+    const muted = profile.settings.muted
+    btn.title = muted ? 'Unmute audio' : 'Mute audio'
+    btn.setAttribute('aria-label', btn.title)
+    btn.innerHTML = iconSvg(muted ? 'volumeX' : 'volume2', 15)
+  }
 
-    const launch = document.createElement('div')
-    launch.className = 'launch-card'
+  /** The hub: selected circuit and daily hotlap on the left, one Play action and main entries on the right. */
+  private renderMenuHome(wrap: HTMLDivElement, params: TitleParams): void {
+    const { profile } = params
+    const daily = profile.dailyContract
+    const dailyTrack = TRACK_DEF_MAP[daily.trackId]
 
-    // Daily Hotlap Contract Row (quiet matte sub-surface, badges instead of dot separators)
+    const stage = document.createElement('div')
+    stage.className = 'menu-stage'
+
+    const circuitCard = document.createElement('div')
+    circuitCard.className = 'menu-card pointer-on'
+    const preview = document.createElement('div')
+    preview.className = 'circuit-preview'
+    const mapCanvas = document.createElement('canvas')
+    mapCanvas.className = 'circuit-map'
+    mapCanvas.width = 360
+    mapCanvas.height = 220
+    const info = document.createElement('div')
+    info.className = 'circuit-info'
+    preview.append(mapCanvas, info)
+
+    const picker = document.createElement('div')
+    picker.className = 'track-picker'
+    picker.setAttribute('role', 'tablist')
+    picker.setAttribute('aria-label', 'Circuit')
+
+    const panel = document.createElement('div')
+    panel.className = 'menu-panel pointer-on'
+    const kicker = document.createElement('div')
+    kicker.className = 'menu-kicker'
+    kicker.textContent = 'Main menu'
+
+    const playNowBtn = document.createElement('button')
+    playNowBtn.type = 'button'
+    playNowBtn.className = 'btn primary menu-play'
+    playNowBtn.id = 'btn-play-now'
+
+    const setup = document.createElement('div')
+    setup.className = 'menu-setup'
+
+    const lapsRow = document.createElement('div')
+    lapsRow.className = 'menu-setup-row'
+    const lapsLabel = document.createElement('span')
+    lapsLabel.className = 'menu-setup-label'
+    lapsLabel.textContent = 'Laps'
+    const lapSeg = document.createElement('div')
+    lapSeg.className = 'segmented'
+    lapSeg.setAttribute('role', 'tablist')
+    lapSeg.setAttribute('aria-label', 'Laps')
+    for (const lapOpt of [1, 3, 5]) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = lapOpt === this.selectedLaps ? 'seg-btn active' : 'seg-btn'
+      b.dataset.laps = String(lapOpt)
+      b.textContent = lapOpt === 1 ? '1 lap' : `${lapOpt} laps`
+      b.onclick = () => {
+        this.selectedLaps = lapOpt
+        for (const el of lapSeg.querySelectorAll('.seg-btn')) {
+          el.classList.toggle('active', Number((el as HTMLElement).dataset.laps) === lapOpt)
+        }
+        updatePlay()
+      }
+      lapSeg.appendChild(b)
+    }
+    lapsRow.append(lapsLabel, lapSeg)
+
+    const diffRow = document.createElement('div')
+    diffRow.className = 'menu-setup-row'
+    const diffLabel = document.createElement('span')
+    diffLabel.className = 'menu-setup-label'
+    diffLabel.textContent = 'Rivals'
+    const diffSeg = this.buildDifficultySeg(profile, () => updatePlay())
+    diffRow.append(diffLabel, diffSeg)
+    setup.append(lapsRow, diffRow)
+
+    const nav = document.createElement('nav')
+    nav.className = 'menu-nav'
+    nav.setAttribute('aria-label', 'Menu')
+    const entries: Array<{ page: TitlePage | 'garage'; icon: IconName; title: string; desc: string }> = [
+      { page: 'modes', icon: 'flag', title: 'Race modes', desc: 'Quick race, time trial, Season, friends' },
+      { page: 'garage', icon: 'wrench', title: 'Garage', desc: 'Constructors and upgrades' },
+      { page: 'records', icon: 'barChart', title: 'Records', desc: 'Best laps and leaderboards' },
+      { page: 'options', icon: 'settings', title: 'Options', desc: 'Driving, audio, display' },
+    ]
+    for (const entry of entries) {
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.className = 'menu-item'
+      item.dataset.menu = entry.page
+      item.innerHTML = `
+        <span class="menu-item-icon">${iconSvg(entry.icon, 17)}</span>
+        <span class="menu-item-text"><span class="menu-item-title">${entry.title}</span><span class="menu-item-desc">${entry.desc}</span></span>
+        ${iconSvg('chevronRight', 16)}
+      `
+      item.onclick = () => {
+        if (entry.page === 'garage') this.cb.onOpenGarage()
+        else this.goTitle(entry.page)
+      }
+      nav.appendChild(item)
+    }
+
+    const updateTrackDetails = () => {
+      const track = getCompiledTrack(this.selectedTrack)
+      const def = track.def
+      const facts = circuitFacts(track)
+      const best = profile.bestLaps[this.selectedTrack]
+      const ctx = mapCanvas.getContext('2d')!
+      ctx.clearRect(0, 0, mapCanvas.width, mapCanvas.height)
+      drawCircuit(ctx, track, fitCircuit(track, mapCanvas.width, mapCanvas.height, 26), {
+        road: 7,
+        corners: true,
+        cornerFont: 15,
+      })
+      info.innerHTML = `
+        <div class="circuit-name">${escapeHtml(def.name)}</div>
+        <div class="circuit-facts mono">${facts.km} km · ${facts.corners} corners · ${def.defaultLaps} laps</div>
+        <div class="circuit-tags">${def.character.map((t) => `<span class="fb-badge">${escapeHtml(t)}</span>`).join('')}</div>
+        <div class="circuit-best mono">${best ? `Your best ${formatLapTime(best)}` : `Target ${formatLapTime(def.targetLapMs)}`}</div>
+      `
+    }
+
+    const updatePlay = () => {
+      const def = TRACK_DEF_MAP[this.selectedTrack]
+      const diff = DIFFICULTY_LABELS[normalizeDifficulty(profile.settings.difficulty)]
+      playNowBtn.innerHTML = `
+        ${iconSvg('play', 20)}
+        <span class="menu-play-text">
+          <span class="menu-play-title">Play ${escapeHtml(def.city)}</span>
+          <span class="menu-play-sub">Quick race · ${this.selectedLaps === 1 ? '1 lap' : `${this.selectedLaps} laps`} · ${diff}</span>
+        </span>
+      `
+    }
+
+    const selectTrack = (id: TrackId) => {
+      this.selectedTrack = id
+      this.cb.onSelectTrack(id)
+      for (const el of picker.querySelectorAll<HTMLElement>('.track-chip')) {
+        const on = el.dataset.trackId === id
+        el.classList.toggle('selected', on)
+        el.setAttribute('aria-selected', String(on))
+      }
+      updateTrackDetails()
+      updatePlay()
+    }
+
+    for (const id of TRACK_ORDER) {
+      const def = TRACK_DEF_MAP[id]
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = `track-chip${id === this.selectedTrack ? ' selected' : ''}`
+      chip.dataset.trackId = id
+      chip.setAttribute('role', 'tab')
+      chip.setAttribute('aria-selected', String(id === this.selectedTrack))
+      chip.setAttribute('aria-label', SHORT_TRACK_NAMES[id])
+      chip.title = `${SHORT_TRACK_NAMES[id]} · ${def.difficulty}`
+      chip.innerHTML = `<span class="track-chip-code">S${def.stage}</span><span class="track-chip-name">${TRACK_CODES[id]}</span>`
+      chip.onclick = () => selectTrack(id)
+      picker.appendChild(chip)
+    }
+    updateTrackDetails()
+
     const dailyRow = document.createElement('div')
-    dailyRow.className = 'daily-row'
+    dailyRow.className = 'daily-row pointer-on'
     dailyRow.innerHTML = `
       <div class="daily-row-left">
         <span class="fb-badge accent">Daily hotlap</span>
-        <span style="font-weight:500">${dailyTrack.name}</span>
+        <span style="font-weight:500">${escapeHtml(dailyTrack.name)}</span>
       </div>
       <div class="daily-row-right">
         <span class="fb-badge mono">Target ${formatLapTime(daily.targetLapMs)}</span>
@@ -294,50 +485,157 @@ export class GameOverlays {
       </div>
     `
 
-    // Circuit preview: the selected layout, its numbers and character, and the rival strength
-    const preview = document.createElement('div')
-    preview.className = 'circuit-preview'
-    const mapCanvas = document.createElement('canvas')
-    mapCanvas.className = 'circuit-map'
-    mapCanvas.width = 360
-    mapCanvas.height = 220
-    const info = document.createElement('div')
-    info.className = 'circuit-info'
-    const diffSeg = document.createElement('div')
-    diffSeg.className = 'segmented difficulty-seg'
-    diffSeg.setAttribute('role', 'tablist')
-    diffSeg.setAttribute('aria-label', 'Rival strength')
-    const currentDiff = normalizeDifficulty(profile.settings.difficulty)
+    circuitCard.append(preview, picker)
+    stage.append(circuitCard, dailyRow)
+
+    playNowBtn.onclick = () => this.cb.onPlayQuick(this.selectedTrack, this.selectedLaps)
+    updatePlay()
+    panel.append(kicker, playNowBtn, setup, nav)
+    wrap.append(stage, panel)
+  }
+
+  /** One segmented difficulty control; shared by the hub, race setup and options. */
+  private buildDifficultySeg(profile: PlayerProfile, onChange?: () => void): HTMLDivElement {
+    const seg = document.createElement('div')
+    seg.className = 'segmented difficulty-seg'
+    seg.setAttribute('role', 'tablist')
+    seg.setAttribute('aria-label', 'Rival strength')
+    const current = normalizeDifficulty(profile.settings.difficulty)
     for (const d of DIFFICULTIES) {
       const b = document.createElement('button')
       b.type = 'button'
-      b.className = d === currentDiff ? 'seg-btn active' : 'seg-btn'
+      b.className = d === current ? 'seg-btn active' : 'seg-btn'
       b.dataset.difficulty = d
       b.setAttribute('role', 'tab')
-      b.setAttribute('aria-selected', String(d === currentDiff))
+      b.setAttribute('aria-selected', String(d === current))
       b.textContent = DIFFICULTY_LABELS[d]
       b.onclick = () => {
-        for (const el of diffSeg.querySelectorAll<HTMLElement>('.seg-btn')) {
+        for (const el of seg.querySelectorAll<HTMLElement>('.seg-btn')) {
           const on = el.dataset.difficulty === d
           el.classList.toggle('active', on)
           el.setAttribute('aria-selected', String(on))
         }
         this.cb.onSetDifficulty(d)
+        onChange?.()
       }
-      diffSeg.appendChild(b)
+      seg.appendChild(b)
     }
-    const renderPreview = (id: TrackId) => {
-      const track = getCompiledTrack(id)
+    return seg
+  }
+
+  /** Scripts a sub-page: modes, race setup, Season, friends, records or options. */
+  private renderMenuSub(wrap: HTMLDivElement, params: TitleParams): void {
+    const page = this.titlePage
+    if (page === 'quick' || page === 'timetrial') {
+      this.renderRaceSetup(wrap, params, page)
+      return
+    }
+    const panel = document.createElement('div')
+    panel.className = 'menu-panel menu-panel-page pointer-on'
+    wrap.appendChild(panel)
+
+    if (page === 'modes') {
+      panel.append(this.buildSubHeader('Race', 'Race modes', 'home'))
+      const body = document.createElement('div')
+      body.className = 'menu-body'
+      const modes: Array<{ page: TitlePage; icon: IconName; title: string; desc: string }> = [
+        { page: 'quick', icon: 'play', title: 'Quick race', desc: 'Race 9 rivals on any circuit' },
+        { page: 'timetrial', icon: 'timer', title: 'Time trial', desc: 'Chase your own ghost lap' },
+        { page: 'season', icon: 'trophy', title: 'Season', desc: '7 rounds, F1 points, one champion' },
+        { page: 'friends', icon: 'users', title: 'Friends room', desc: 'Private room with invite link' },
+      ]
+      for (const mode of modes) {
+        const item = document.createElement('button')
+        item.type = 'button'
+        item.className = 'menu-item menu-mode'
+        item.dataset.mode = mode.page
+        item.innerHTML = `
+          <span class="menu-item-icon">${iconSvg(mode.icon, 17)}</span>
+          <span class="menu-item-text"><span class="menu-item-title">${mode.title}</span><span class="menu-item-desc">${mode.desc}</span></span>
+          ${iconSvg('chevronRight', 16)}
+        `
+        item.onclick = () => this.goTitle(mode.page)
+        body.appendChild(item)
+      }
+      panel.appendChild(body)
+    } else if (page === 'season') {
+      this.renderSeasonPage(wrap, params, panel)
+    } else if (page === 'friends') {
+      this.renderFriendsPage(panel)
+    } else if (page === 'records') {
+      panel.append(this.buildSubHeader('Records', 'Leaderboards', 'home'))
+      const body = document.createElement('div')
+      body.className = 'menu-body'
+      const board = this.buildHomeBoard(params.profile)
+      body.appendChild(board)
+      panel.appendChild(body)
+    } else if (page === 'options') {
+      this.renderOptionsPage(wrap, params, panel)
+    }
+  }
+
+  private buildSubHeader(kicker: string, title: string, backTo: TitlePage): HTMLDivElement {
+    const head = document.createElement('div')
+    head.className = 'menu-sub-head'
+    const back = document.createElement('button')
+    back.type = 'button'
+    back.className = 'btn menu-back'
+    back.innerHTML = `${iconSvg('arrowLeft', 14)}<span>Back</span>`
+    back.onclick = () => this.goTitle(backTo)
+    const titles = document.createElement('div')
+    titles.className = 'menu-sub-titles'
+    titles.innerHTML = `<div class="menu-kicker">${kicker}</div><h2>${title}</h2>`
+    head.append(back, titles)
+    return head
+  }
+
+  /** Shared circuit preview for setup and Season pages. */
+  private buildCircuitPreview(trackId: TrackId, extraLine = ''): { el: HTMLDivElement; setInfo: (html: string) => void; track: ReturnType<typeof getCompiledTrack> } {
+    const track = getCompiledTrack(trackId)
+    const el = document.createElement('div')
+    el.className = 'circuit-preview'
+    const canvas = document.createElement('canvas')
+    canvas.className = 'circuit-map'
+    canvas.width = 360
+    canvas.height = 220
+    drawCircuit(canvas.getContext('2d')!, track, fitCircuit(track, canvas.width, canvas.height, 26), {
+      road: 7,
+      corners: true,
+      cornerFont: 15,
+    })
+    const info = document.createElement('div')
+    info.className = 'circuit-info'
+    el.append(canvas, info)
+    const setInfo = (html: string) => {
+      info.innerHTML = html
+    }
+    const facts = circuitFacts(track)
+    setInfo(`
+      <div class="circuit-name">${escapeHtml(track.def.name)}</div>
+      <div class="circuit-facts mono">${facts.km} km · ${facts.corners} corners · ${track.def.defaultLaps} laps</div>
+      <div class="circuit-tags">${track.def.character.map((t) => `<span class="fb-badge">${escapeHtml(t)}</span>`).join('')}</div>
+      <div class="circuit-best mono">${extraLine || `Target ${formatLapTime(track.def.targetLapMs)}`}</div>
+    `)
+    return { el, setInfo, track }
+  }
+
+  /** Quick race and time trial setup: pick a circuit, set laps and rivals, start. */
+  private renderRaceSetup(wrap: HTMLDivElement, params: TitleParams, mode: 'quick' | 'timetrial'): void {
+    const { profile } = params
+    const panel = document.createElement('div')
+    panel.className = 'menu-panel menu-panel-page pointer-on'
+    wrap.appendChild(panel)
+    panel.append(this.buildSubHeader('Race', mode === 'quick' ? 'Quick race' : 'Time trial', 'modes'))
+    const body = document.createElement('div')
+    body.className = 'menu-body'
+
+    const preview = this.buildCircuitPreview(this.selectedTrack)
+    const info = preview.el.querySelector('.circuit-info') as HTMLDivElement
+    const renderInfo = () => {
+      const track = getCompiledTrack(this.selectedTrack)
       const def = track.def
       const facts = circuitFacts(track)
-      const ctx = mapCanvas.getContext('2d')!
-      ctx.clearRect(0, 0, mapCanvas.width, mapCanvas.height)
-      drawCircuit(ctx, track, fitCircuit(track, mapCanvas.width, mapCanvas.height, 26), {
-        road: 7,
-        corners: true,
-        cornerFont: 15,
-      })
-      const best = profile.bestLaps[id]
+      const best = profile.bestLaps[this.selectedTrack]
       info.innerHTML = `
         <div class="circuit-name">${escapeHtml(def.name)}</div>
         <div class="circuit-facts mono">${facts.km} km · ${facts.corners} corners · ${def.defaultLaps} laps</div>
@@ -345,12 +643,20 @@ export class GameOverlays {
         <div class="circuit-best mono">${best ? `Your best ${formatLapTime(best)}` : `Target ${formatLapTime(def.targetLapMs)}`}</div>
       `
     }
-    renderPreview(this.selectedTrack)
-    preview.append(mapCanvas, info, diffSeg)
+    renderInfo()
 
-    // 7-Circuit Selector Strip
     const strip = document.createElement('div')
     strip.className = 'track-strip'
+    strip.setAttribute('role', 'tablist')
+    strip.setAttribute('aria-label', 'Circuit')
+    const startBtn = document.createElement('button')
+    startBtn.type = 'button'
+    startBtn.className = 'btn primary menu-start'
+    startBtn.id = 'btn-setup-start'
+    const updateStart = () => {
+      const city = TRACK_DEF_MAP[this.selectedTrack].city
+      startBtn.innerHTML = `${iconSvg('play', 16)}<span>${mode === 'quick' ? `Start race · ${escapeHtml(city)}` : `Start time trial · ${escapeHtml(city)}`}</span>`
+    }
     for (const id of TRACK_ORDER) {
       const def = TRACK_DEF_MAP[id]
       const best = profile.bestLaps[id]
@@ -358,6 +664,8 @@ export class GameOverlays {
       card.type = 'button'
       card.className = `track-card${id === this.selectedTrack ? ' selected' : ''}`
       card.dataset.trackId = id
+      card.setAttribute('role', 'tab')
+      card.setAttribute('aria-selected', String(id === this.selectedTrack))
       card.innerHTML = `
         <div class="track-card-top">
           <span class="track-code">S${def.stage} · ${TRACK_CODES[id]}</span>
@@ -373,95 +681,131 @@ export class GameOverlays {
         this.selectedTrack = id
         this.cb.onSelectTrack(id)
         for (const el of strip.querySelectorAll('.track-card')) {
-          const isMatch = (el as HTMLElement).dataset.trackId === id
-          el.classList.toggle('selected', isMatch)
-          el.querySelector('.fb-check')?.classList.toggle('checked', isMatch)
+          const on = (el as HTMLElement).dataset.trackId === id
+          el.classList.toggle('selected', on)
+          el.setAttribute('aria-selected', String(on))
+          el.querySelector('.fb-check')?.classList.toggle('checked', on)
         }
-        playNowBtn.innerHTML = `${iconSvg('play', 17)}<span>Play ${def.city}</span>`
-        renderPreview(id)
-        if (this.boardMetric === 'lap' || this.boardMetric === 'race') void this.loadBoard()
+        renderInfo()
+        updateStart()
       }
       strip.appendChild(card)
     }
+    updateStart()
 
-    // Main Action Row: secondary controls left, ONE primary action last (§7)
-    const actions = document.createElement('div')
-    actions.className = 'launch-actions'
-
-    const leftActions = document.createElement('div')
-    leftActions.className = 'launch-actions-left'
-
-    const nextRoundIdx = Math.min(TRACK_ORDER.length - 1, profile.championship.roundIndex)
-    const champBtn = document.createElement('button')
-    champBtn.type = 'button'
-    champBtn.className = 'btn'
-    champBtn.id = 'btn-campaign'
-    champBtn.innerHTML = `${iconSvg('trophy', 14)}<span>Season ${nextRoundIdx + 1}/${TRACK_ORDER.length}</span>`
-    champBtn.onclick = () => this.cb.onPlayCampaign()
-
-    const ttBtn = document.createElement('button')
-    ttBtn.type = 'button'
-    ttBtn.className = 'btn'
-    ttBtn.id = 'btn-timetrial'
-    ttBtn.innerHTML = `${iconSvg('timer', 14)}<span>Time trial</span>`
-    ttBtn.onclick = () => this.cb.onPlayTimeTrial(this.selectedTrack)
-
-    const garageBtn = document.createElement('button')
-    garageBtn.type = 'button'
-    garageBtn.className = 'btn'
-    garageBtn.id = 'btn-garage'
-    garageBtn.innerHTML = `${iconSvg('wrench', 14)}<span>Garage</span>`
-    garageBtn.onclick = () => this.cb.onOpenGarage()
-
-    leftActions.append(champBtn, ttBtn, garageBtn)
-
-    const rightActions = document.createElement('div')
-    rightActions.className = 'launch-actions-right'
-
-    // Segmented Lap Selector (§9)
-    const lapSeg = document.createElement('div')
-    lapSeg.className = 'segmented'
-    lapSeg.setAttribute('role', 'tablist')
-    for (const lapOpt of [1, 3, 5]) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = lapOpt === this.selectedLaps ? 'seg-btn active' : 'seg-btn'
-      b.dataset.laps = String(lapOpt)
-      b.textContent = lapOpt === 1 ? '1 lap' : `${lapOpt} laps`
-      b.onclick = () => {
-        this.selectedLaps = lapOpt
-        for (const el of lapSeg.querySelectorAll('.seg-btn')) {
-          el.classList.toggle('active', Number((el as HTMLElement).dataset.laps) === lapOpt)
+    body.append(preview.el, strip)
+    if (mode === 'quick') {
+      const setup = document.createElement('div')
+      setup.className = 'menu-setup'
+      const lapsRow = document.createElement('div')
+      lapsRow.className = 'menu-setup-row'
+      lapsRow.innerHTML = '<span class="menu-setup-label">Laps</span>'
+      const lapSeg = document.createElement('div')
+      lapSeg.className = 'segmented'
+      lapSeg.setAttribute('role', 'tablist')
+      lapSeg.setAttribute('aria-label', 'Laps')
+      for (const lapOpt of [1, 3, 5]) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = lapOpt === this.selectedLaps ? 'seg-btn active' : 'seg-btn'
+        b.dataset.laps = String(lapOpt)
+        b.textContent = lapOpt === 1 ? '1 lap' : `${lapOpt} laps`
+        b.onclick = () => {
+          this.selectedLaps = lapOpt
+          for (const el of lapSeg.querySelectorAll('.seg-btn')) {
+            el.classList.toggle('active', Number((el as HTMLElement).dataset.laps) === lapOpt)
+          }
         }
+        lapSeg.appendChild(b)
       }
-      lapSeg.appendChild(b)
+      lapsRow.appendChild(lapSeg)
+      const diffRow = document.createElement('div')
+      diffRow.className = 'menu-setup-row'
+      diffRow.innerHTML = '<span class="menu-setup-label">Rivals</span>'
+      diffRow.appendChild(this.buildDifficultySeg(profile))
+      setup.append(lapsRow, diffRow)
+      body.append(setup)
+      startBtn.onclick = () => this.cb.onPlayQuick(this.selectedTrack, this.selectedLaps)
+    } else {
+      const note = document.createElement('div')
+      note.className = 'menu-note'
+      note.textContent = 'No rivals on track. Your best lap and personal ghost are your target.'
+      body.append(note)
+      startBtn.onclick = () => this.cb.onPlayTimeTrial(this.selectedTrack)
+    }
+    body.appendChild(startBtn)
+    panel.appendChild(body)
+  }
+
+  private renderSeasonPage(wrap: HTMLDivElement, params: TitleParams, panel: HTMLDivElement): void {
+    const { profile } = params
+    const ch = profile.championship
+    const complete = ch.completedTracks.length >= TRACK_ORDER.length
+    const nextIdx = Math.min(TRACK_ORDER.length - 1, ch.roundIndex)
+    const nextTrack = TRACK_ORDER[nextIdx]
+    panel.append(this.buildSubHeader('Season', complete ? 'Season complete' : `Round ${nextIdx + 1} of ${TRACK_ORDER.length}`, 'home'))
+    const body = document.createElement('div')
+    body.className = 'menu-body'
+
+    const preview = this.buildCircuitPreview(nextTrack, `${TRACK_DEF_MAP[nextTrack].name} · ${SHORT_TRACK_NAMES[nextTrack]}`)
+    body.appendChild(preview.el)
+
+    const tableHead = document.createElement('div')
+    tableHead.className = 'menu-section-title'
+    tableHead.textContent = 'Drivers standings'
+    const table = document.createElement('div')
+    table.className = 'season-list'
+    const standings = [...ch.standings].sort((a, b) => b.points - a.points)
+    for (let i = 0; i < Math.min(standings.length, 7); i++) {
+      const s = standings[i]
+      const color = (CONSTRUCTOR_MAP[s.constructorId] ?? CONSTRUCTOR_MAP.apex).primaryColor
+      const row = document.createElement('div')
+      row.className = `season-row${s.isPlayer ? ' is-me' : ''}`
+      row.innerHTML = `
+        <span class="board-rank">${i + 1}</span>
+        <span class="board-bar" style="background:${color}"></span>
+        <span class="board-name">${escapeHtml(s.name)}</span>
+        <span class="board-score">${s.points} pts</span>
+      `
+      table.appendChild(row)
+    }
+    const playerRow = standings.findIndex((s) => s.isPlayer)
+    if (playerRow >= 7) {
+      const s = standings[playerRow]
+      const color = (CONSTRUCTOR_MAP[s.constructorId] ?? CONSTRUCTOR_MAP.apex).primaryColor
+      const row = document.createElement('div')
+      row.className = 'season-row is-me'
+      row.innerHTML = `
+        <span class="board-rank">${playerRow + 1}</span>
+        <span class="board-bar" style="background:${color}"></span>
+        <span class="board-name">${escapeHtml(s.name)}</span>
+        <span class="board-score">${s.points} pts</span>
+      `
+      table.appendChild(row)
     }
 
-    const playNowBtn = document.createElement('button')
-    playNowBtn.type = 'button'
-    playNowBtn.className = 'btn primary'
-    playNowBtn.id = 'btn-play-now'
-    playNowBtn.innerHTML = `${iconSvg('play', 17)}<span>Play ${TRACK_DEF_MAP[this.selectedTrack].city}</span>`
-    playNowBtn.onclick = () => this.cb.onPlayQuick(this.selectedTrack, this.selectedLaps)
+    const startBtn = document.createElement('button')
+    startBtn.type = 'button'
+    startBtn.className = 'btn primary menu-start'
+    startBtn.innerHTML = `${iconSvg('play', 16)}<span>${complete ? 'Start a new Season' : `Start round ${nextIdx + 1} · ${SHORT_TRACK_NAMES[nextTrack]}`}</span>`
+    startBtn.onclick = () => this.cb.onPlayCampaign()
 
-    rightActions.append(lapSeg, playNowBtn)
-    actions.append(leftActions, rightActions)
+    body.append(tableHead, table, startBtn)
+    panel.appendChild(body)
+  }
 
-    // Private Room Bar (matching 32px height & 14px radius across field & buttons, custom squircle checkbox)
-    const friendsBar = document.createElement('div')
-    friendsBar.className = 'friends-bar'
-
-    const joinGroup = document.createElement('div')
-    joinGroup.className = 'friends-group'
-
-    const fLabel = document.createElement('span')
-    fLabel.className = 'friends-label'
-    fLabel.textContent = 'Private room'
+  private renderFriendsPage(panel: HTMLDivElement): void {
+    panel.append(this.buildSubHeader('Friends', 'Friends room', 'modes'))
+    const body = document.createElement('div')
+    body.className = 'menu-body'
+    const note = document.createElement('div')
+    note.className = 'menu-note'
+    note.textContent = 'Create a private room, send the invite link, and race together. Friends can join with the room code.'
+    body.appendChild(note)
 
     const codeInput = document.createElement('input')
     codeInput.className = 'fb-input mono'
     codeInput.id = 'input-join-code'
-    codeInput.style.width = '106px'
     codeInput.placeholder = 'Room code'
     codeInput.maxLength = 8
     codeInput.value = this.currentRoomCode.replace(/^room-/, '')
@@ -481,14 +825,15 @@ export class GameOverlays {
 
     const createBtn = document.createElement('button')
     createBtn.type = 'button'
-    createBtn.className = 'btn'
+    createBtn.className = 'btn primary'
     createBtn.id = 'btn-create-room'
     createBtn.innerHTML = `${iconSvg('plus', 14)}<span>Race friends</span>`
     createBtn.onclick = () => this.cb.onCreateFriendRoom(this.friendsWithBots)
 
-    joinGroup.append(fLabel, codeInput, joinBtn, createBtn)
+    const joinRow = document.createElement('div')
+    joinRow.className = 'menu-join-row'
+    joinRow.append(codeInput, joinBtn)
 
-    // Custom Squircle Checkbox (§8 & §12 — never a native browser checkbox)
     const botsBtn = document.createElement('button')
     botsBtn.type = 'button'
     botsBtn.className = 'fb-check-row'
@@ -506,14 +851,115 @@ export class GameOverlays {
       botsBtn.setAttribute('aria-checked', String(this.friendsWithBots))
     }
 
-    friendsBar.append(joinGroup, botsBtn)
+    body.append(joinRow, createBtn, botsBtn)
+    panel.appendChild(body)
+  }
 
-    launch.append(dailyRow, preview, strip, actions, friendsBar)
-    bottomDock.appendChild(launch)
+  /** Game options: Driving, Audio, Display. Every change applies at once and is saved in the profile. */
+  private renderOptionsPage(wrap: HTMLDivElement, params: TitleParams, panel: HTMLDivElement): void {
+    const { profile } = params
+    panel.append(this.buildSubHeader('Options', 'Game options', 'home'))
+    const body = document.createElement('div')
+    body.className = 'menu-body'
 
-    wrap.append(topBar, this.buildHomeBoard(profile), bottomDock)
-    this.container.appendChild(wrap)
-    void this.loadBoard()
+    const section = (title: string) => {
+      const h = document.createElement('div')
+      h.className = 'menu-section-title'
+      h.textContent = title
+      body.appendChild(h)
+    }
+    const row = (label: string, desc: string, control: HTMLElement) => {
+      const r = document.createElement('div')
+      r.className = 'option-row'
+      const text = document.createElement('div')
+      text.className = 'option-text'
+      text.innerHTML = `<span class="option-label">${label}</span><span class="option-desc">${desc}</span>`
+      r.append(text, control)
+      body.appendChild(r)
+    }
+    const seg = (options: Array<[string, string]>, current: string, aria: string, onPick: (value: string) => void) => {
+      const wrapSeg = document.createElement('div')
+      wrapSeg.className = 'segmented option-seg'
+      wrapSeg.setAttribute('role', 'tablist')
+      wrapSeg.setAttribute('aria-label', aria)
+      for (const [value, label] of options) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = value === current ? 'seg-btn active' : 'seg-btn'
+        b.dataset.value = value
+        b.setAttribute('role', 'tab')
+        b.setAttribute('aria-selected', String(value === current))
+        b.textContent = label
+        b.onclick = () => {
+          for (const el of wrapSeg.querySelectorAll<HTMLElement>('.seg-btn')) {
+            const on = el.dataset.value === value
+            el.classList.toggle('active', on)
+            el.setAttribute('aria-selected', String(on))
+          }
+          onPick(value)
+        }
+        wrapSeg.appendChild(b)
+      }
+      return wrapSeg
+    }
+    const toggle = (key: 'muted' | 'musicEnabled' | 'showSteeringWheel' | 'arcadeDrs' | 'autoAccelMobile') => {
+      let on = Boolean(profile.settings[key])
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'option-switch'
+      btn.setAttribute('role', 'switch')
+      const paint = () => {
+        btn.setAttribute('aria-checked', String(on))
+        btn.classList.toggle('on', on)
+        btn.innerHTML = `<span class="option-switch-track"><span class="option-switch-knob"></span></span><span class="option-switch-label">${on ? 'On' : 'Off'}</span>`
+      }
+      paint()
+      btn.onclick = () => {
+        on = !on
+        paint()
+        this.cb.onSetSetting({ [key]: on } as Partial<PlayerProfile['settings']>)
+        if (key === 'muted') this.syncDockMute(profile)
+      }
+      return btn
+    }
+
+    section('Driving')
+    row('Rival strength', 'How fast the AI field drives', this.buildDifficultySeg(profile))
+    row(
+      'Camera',
+      'View while racing; C switches it on track',
+      seg(
+        [
+          ['chase', 'Chase'],
+          ['tcam', 'T-Cam'],
+          ['topdown', 'Top-down'],
+        ],
+        profile.settings.camera,
+        'Camera',
+        (value) => this.cb.onSetSetting({ camera: value as PlayerProfile['settings']['camera'] }),
+      ),
+    )
+    row('On-screen wheel', 'Show the touch steering wheel', toggle('showSteeringWheel'))
+    row('Arcade DRS', 'DRS opens on straights when holding Shift', toggle('arcadeDrs'))
+    row('Auto throttle', 'Automatic gas on touch screens', toggle('autoAccelMobile'))
+
+    section('Audio')
+    row('Sound', 'Engine, tyres and effects', toggle('muted'))
+    row('Music', 'Background music', toggle('musicEnabled'))
+
+    section('Display')
+    const fsBtn = document.createElement('button')
+    fsBtn.type = 'button'
+    fsBtn.className = 'btn'
+    fsBtn.innerHTML = `${iconSvg('maximize', 14)}<span>Fullscreen</span>`
+    fsBtn.onclick = () => this.cb.onToggleFullscreen()
+    row('Fullscreen', 'Use the whole screen', fsBtn)
+
+    const controlsNote = document.createElement('div')
+    controlsNote.className = 'menu-note'
+    controlsNote.textContent = 'Controls: W or Space gas · S brake · A/D steer · Shift Turbo/DRS · E drift · C camera · R reset · Esc leave results.'
+    body.appendChild(controlsNote)
+    panel.appendChild(body)
   }
 
   /**
@@ -716,7 +1162,7 @@ export class GameOverlays {
   private buildHomeBoard(profile: PlayerProfile): HTMLDivElement {
     this.boardProfile = profile
     const board = document.createElement('div')
-    board.className = 'home-board pointer-on'
+    board.className = 'menu-board pointer-on'
     board.id = 'home-board'
 
     const tabs = document.createElement('div')

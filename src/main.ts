@@ -202,6 +202,30 @@ class ApexGpApp {
       },
       onToggleFullscreen: () => this.sdk.requestFullscreen('inline'),
       onToggleMute: () => this.toggleMute(),
+      onSetSetting: (patch) => {
+        this.audio.unlock()
+        this.audio.playUiClick()
+        this.profile.settings = { ...this.profile.settings, ...patch }
+        if (patch.muted !== undefined) {
+          this.audio.setMuted(this.profile.settings.muted)
+        }
+        if (patch.musicEnabled !== undefined) {
+          this.audio.setMusicEnabled(this.profile.settings.musicEnabled)
+        }
+        this.hud.setAudioLabels(this.profile.settings.muted, this.profile.settings.musicEnabled)
+        if (patch.camera !== undefined) {
+          this.scene.setCameraMode(this.profile.settings.camera)
+          this.hud.setCameraLabel(this.profile.settings.camera)
+        }
+        if (patch.showSteeringWheel !== undefined) {
+          this.hud.setWheelVisible(this.profile.settings.showSteeringWheel)
+        }
+        if (patch.autoAccelMobile !== undefined) {
+          this.touch.autoAccel = this.profile.settings.autoAccelMobile
+          this.hud.setAutoAccel(this.profile.settings.autoAccelMobile)
+        }
+        this.saveProgress()
+      },
       onEditNickname: (name) => {
         void this.sdk.setNickname(name).then(() => {
           this.relay?.updateIdentity({
@@ -496,6 +520,7 @@ class ApexGpApp {
     this.hud.setVisible(false)
     this.audio.updateCar(this.sim.playerCar, false, 0.016)
     this.startTitleShowcase(this.selectedTrack)
+    this.overlays.resetTitleNavigation()
     this.renderCurrentTitle()
   }
 
