@@ -17,6 +17,7 @@ export default defineConfig(({ command }) => ({
     host: '127.0.0.1',
     port: 5191,
     strictPort: false,
+    allowedHosts: true,
   },
   build: {
     chunkSizeWarningLimit: 900,
