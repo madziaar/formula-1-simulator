@@ -578,21 +578,31 @@ textarea {
     0 2px 0 var(--ledge-surface);
 }
 
-/* ---------- Title Screen Overlay ---------- */
+/* ---------- Title Screen Overlay (pit-wall menu) ---------- */
 .title-overlay {
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(400px, 460px);
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas:
     'top top'
-    '. board'
-    'launch board';
-  column-gap: 14px;
-  row-gap: 12px;
-  padding: 16px 16px 18px;
+    'board launch';
+  column-gap: 20px;
+  row-gap: 14px;
+  padding: 18px 22px 24px;
   pointer-events: none;
+}
+
+.title-overlay::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgb(10 6 24 / 58%) 0%, rgb(10 6 24 / 12%) 40%, rgb(10 6 24 / 0%) 58%, rgb(10 6 24 / 38%) 100%),
+    linear-gradient(0deg, rgb(10 6 24 / 52%) 0%, rgb(10 6 24 / 0%) 42%);
 }
 
 .title-top-bar {
@@ -610,9 +620,10 @@ textarea {
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-  padding: 10px 0 0 6px;
+  padding: 10px 0 0 8px;
   transform: rotate(-2.5deg);
   transform-origin: left top;
+  animation: menu-fade 520ms var(--ease-panel) both;
 }
 
 .title-logo {
@@ -621,7 +632,7 @@ textarea {
   flex-direction: column;
   align-items: flex-start;
   font-family: var(--font-sans);
-  font-size: 56px;
+  font-size: 62px;
   font-weight: 700;
   line-height: 0.95;
   letter-spacing: 0.005em;
@@ -633,7 +644,8 @@ textarea {
     0 3px 0 var(--logo-extrude-1),
     0 5px 0 var(--logo-extrude-1),
     0 7px 0 var(--logo-extrude-2),
-    0 9px 0 var(--logo-extrude-3);
+    0 9px 0 var(--logo-extrude-3),
+    0 22px 32px rgb(5 2 15 / 55%);
 }
 
 .title-logo span + span {
@@ -668,8 +680,10 @@ textarea {
   text-transform: uppercase;
   white-space: nowrap;
   box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
     inset 0 -1.5px 0 var(--ledge-brand),
-    0 3px 0 var(--ledge-brand);
+    0 3px 0 var(--ledge-brand),
+    0 10px 22px rgb(157 26 38 / 40%);
 }
 
 .title-right-group {
@@ -687,8 +701,14 @@ textarea {
   padding: 5px 10px 5px 6px;
 }
 
+.profile-island,
+.title-right-group .fb-dock {
+  background: rgb(21 17 42 / 86%);
+  backdrop-filter: blur(12px);
+}
+
 .profile-island .fb-input {
-  width: 122px;
+  width: 126px;
 }
 
 .online-pill {
@@ -700,17 +720,28 @@ textarea {
   white-space: nowrap;
 }
 
-/* ---------- Home Leaderboard (timing-tower style, right column) ---------- */
+/* ---------- Home Leaderboard (timing-tower style, floating left panel) ---------- */
 .home-board {
   grid-area: board;
   align-self: end;
+  justify-self: start;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: 452px;
+  width: 300px;
+  height: 420px;
   max-height: 100%;
   min-height: 0;
-  padding: 12px;
+  padding: 14px;
+  border-radius: 22px;
+  background: rgb(21 17 42 / 90%);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 0 0 1.5px var(--ledge-popover),
+    inset 0 1px 0 rgb(255 255 255 / 7%),
+    0 16px 40px rgb(5 2 15 / 48%),
+    0 5px 0 var(--ledge-popover);
+  animation: menu-rise 520ms var(--ease-panel) 60ms both;
 }
 
 .board-tabs {
@@ -725,9 +756,11 @@ textarea {
 
 .board-caption {
   padding: 0 4px;
-  font-size: var(--font-size-ui);
-  font-weight: var(--font-weight-semibold);
-  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -751,7 +784,7 @@ textarea {
   min-height: 30px;
   padding: 0 8px 0 6px;
   border-radius: var(--radius-inline);
-  background: var(--surface-2);
+  background: rgb(30 24 56 / 72%);
   font-size: var(--font-size-ui);
 }
 
@@ -844,7 +877,7 @@ textarea {
   gap: 2px;
   padding: 18px 8px;
   border-radius: var(--radius-inline);
-  background: var(--surface-2);
+  background: rgb(30 24 56 / 60%);
   color: var(--muted);
   font-size: var(--font-size-ui);
   text-align: center;
@@ -855,37 +888,60 @@ textarea {
   font-weight: var(--font-weight-semibold);
 }
 
+/* ---------- Launch rail (right column) ---------- */
 .title-bottom-dock {
   grid-area: launch;
-  align-self: end;
-  max-width: 940px;
+  align-self: center;
+  justify-self: stretch;
   width: 100%;
   min-width: 0;
+  animation: menu-rise 520ms var(--ease-panel) 30ms both;
 }
 
 .launch-card {
-  padding: 16px;
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  padding: 18px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  overflow: hidden auto;
+  border-radius: var(--radius-dialog);
+  background: linear-gradient(180deg, rgb(30 24 56 / 94%) 0%, rgb(19 15 40 / 97%) 100%);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 0 0 1.5px #3a2f6a,
+    inset 0 1px 0 rgb(255 255 255 / 10%),
+    0 22px 55px rgb(5 2 15 / 58%),
+    0 5px 0 #221a44;
+}
+
+.launch-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--brand) 0%, var(--warn) 48%, var(--go) 100%);
 }
 
 .daily-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border-radius: var(--radius-control);
-  background: var(--surface-2);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--brand) 18%, var(--surface-2)) 0%, var(--surface-2) 72%);
+  box-shadow: inset 0 0 0 1px var(--ledge-surface);
   font-size: var(--font-size-ui);
 }
 
 .daily-row-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
   color: var(--text);
 }
@@ -896,22 +952,36 @@ textarea {
   gap: 8px;
 }
 
-/* Selected circuit: its map with numbered corners, its numbers, and the rival strength */
+/* Selected circuit: map with numbered corners, numbers and rival strength */
 .circuit-preview {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr) auto;
+  grid-template-columns: 190px minmax(0, 1fr);
+  grid-template-areas:
+    'map info'
+    'map diff';
   align-items: center;
-  gap: 14px;
+  column-gap: 14px;
+  row-gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-surface);
+  background: rgb(16 12 32 / 72%);
+  box-shadow:
+    inset 0 0 0 1px var(--ledge-surface),
+    inset 0 1px 0 rgb(255 255 255 / 5%);
 }
 
 .circuit-map {
-  width: 180px;
-  height: 110px;
-  border-radius: var(--radius-thumb);
-  background: var(--surface-2);
+  grid-area: map;
+  width: 190px;
+  height: 128px;
+  border-radius: var(--radius-control);
+  background: radial-gradient(circle at 30% 18%, #2d2358 0%, #191431 72%);
+  box-shadow: inset 0 0 0 1px var(--ledge-surface);
 }
 
 .circuit-info {
+  grid-area: info;
+  align-self: end;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -919,8 +989,10 @@ textarea {
 }
 
 .circuit-name {
-  font-size: var(--font-size-heading);
-  font-weight: var(--font-weight-semibold);
+  font-size: 18px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: -0.01em;
+  line-height: 1.1;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -933,6 +1005,11 @@ textarea {
   color: var(--muted);
 }
 
+.circuit-best {
+  color: var(--brand-ink);
+  font-weight: var(--font-weight-medium);
+}
+
 .circuit-tags {
   display: flex;
   flex-wrap: wrap;
@@ -940,47 +1017,48 @@ textarea {
 }
 
 .difficulty-seg {
-  align-self: start;
+  grid-area: diff;
+  justify-self: start;
+  align-self: end;
 }
 
+/* 7-circuit selector strip */
 .track-strip {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
-  padding-bottom: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .track-card {
   appearance: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px;
+  gap: 5px;
+  padding: 9px 8px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--surface-2);
+  background: rgb(30 24 56 / 78%);
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  box-shadow:
-    inset 0 0 0 1.5px var(--ledge-surface),
-    0 3px 0 var(--ledge-surface);
-  transition: background-color 130ms ease, transform 90ms ease;
+  box-shadow: inset 0 0 0 1px #342b60;
+  transition: background-color 130ms ease, transform 120ms var(--ease-control), box-shadow 130ms ease;
 }
 
 .track-card:hover {
   background: var(--raised);
+  transform: translateY(-2px);
 }
 
 .track-card:active {
-  transform: translateY(2px);
+  transform: translateY(1px);
 }
 
 .track-card.selected {
-  background: var(--selected);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--brand) 34%, var(--surface-2)) 0%, var(--selected) 100%);
   box-shadow:
     inset 0 0 0 1.5px var(--brand),
-    0 3px 0 var(--brand);
+    0 3px 0 var(--ledge-brand);
 }
 
 .track-card-top {
@@ -1005,13 +1083,14 @@ textarea {
 }
 
 .track-card.selected .track-code {
-  background: var(--primary-action);
-  color: var(--primary-action-text);
+  background: var(--brand);
+  color: #ffffff;
 }
 
 .track-card-name {
-  font-size: var(--font-size-ui);
+  font-size: 12px;
   font-weight: var(--font-weight-semibold);
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1026,20 +1105,62 @@ textarea {
   color: var(--faint);
 }
 
+/* Actions: Play row first, mode shortcuts below */
 .launch-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.launch-actions-left,
+.launch-actions-left {
+  order: 2;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+
+.launch-actions-left .btn {
+  min-height: 34px;
+  background: rgb(30 24 56 / 72%);
+  box-shadow: inset 0 0 0 1px #342b60;
+}
+
+.launch-actions-left .btn:hover {
+  background: var(--raised);
+}
+
 .launch-actions-right {
+  order: 1;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
-  flex-wrap: wrap;
+  width: 100%;
+}
+
+.launch-actions-right .segmented {
+  flex: none;
+  align-items: center;
+}
+
+.launch-actions-right .seg-btn {
+  height: 32px;
+  padding: 0 10px;
+}
+
+#btn-play-now {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.01em;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    inset 0 -1.5px 0 var(--ledge-brand),
+    0 4px 0 var(--ledge-brand),
+    0 12px 26px rgb(232 54 63 / 34%);
 }
 
 .friends-bar {
@@ -1055,14 +1176,36 @@ textarea {
 .friends-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .friends-label {
-  font-size: var(--font-size-ui);
-  font-weight: var(--font-weight-medium);
-  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+@keyframes menu-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes menu-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 /* ---------- In-Race HUD ---------- */
@@ -2441,13 +2584,18 @@ textarea {
   }
   .home-board {
     align-self: stretch;
+    justify-self: stretch;
+    width: 100%;
+    height: auto;
     max-height: none;
   }
   .title-bottom-dock {
+    align-self: start;
     max-width: none;
   }
-  .track-strip {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .launch-card {
+    max-height: none;
+    overflow: visible;
   }
   .garage-layout {
     grid-template-columns: 1fr;
@@ -2537,7 +2685,10 @@ textarea {
     min-width: 0;
   }
   .profile-island .fb-badge,
-  .daily-row-right {
+  .online-pill {
+    display: none;
+  }
+  .daily-row-right .fb-badge:last-child {
     display: none;
   }
   .home-board {
@@ -2557,7 +2708,11 @@ textarea {
   }
   .circuit-preview {
     grid-template-columns: 128px minmax(0, 1fr);
+    grid-template-areas:
+      'map info'
+      'diff diff';
     gap: 10px;
+    padding: 10px;
   }
   .circuit-map {
     width: 128px;
@@ -2570,14 +2725,12 @@ textarea {
     display: none;
   }
   .difficulty-seg {
-    grid-column: 1 / -1;
+    grid-area: diff;
+    justify-self: stretch;
     width: 100%;
   }
   .difficulty-seg .seg-btn {
     flex: 1;
-  }
-  .track-strip {
-    gap: 6px;
   }
   .track-card {
     padding: 7px 8px;

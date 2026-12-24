@@ -199,7 +199,7 @@ export class GameOverlays {
     const wrap = document.createElement('div')
     wrap.className = 'title-overlay'
 
-    // Grid: title lockup and profile on top, the leaderboard down the right, the launch card below
+    // Grid: title lockup and profile on top, leaderboard bottom-left, launch rail on the right
     const topBar = document.createElement('div')
     topBar.className = 'title-top-bar'
 
@@ -276,7 +276,7 @@ export class GameOverlays {
     bottomDock.className = 'title-bottom-dock pointer-on'
 
     const launch = document.createElement('div')
-    launch.className = 'dialog-panel launch-card'
+    launch.className = 'launch-card'
 
     // Daily Hotlap Contract Row (quiet matte sub-surface, badges instead of dot separators)
     const dailyRow = document.createElement('div')
@@ -285,11 +285,11 @@ export class GameOverlays {
       <div class="daily-row-left">
         <span class="fb-badge accent">Daily hotlap</span>
         <span style="font-weight:500">${dailyTrack.name}</span>
+      </div>
+      <div class="daily-row-right">
         <span class="fb-badge mono">Target ${formatLapTime(daily.targetLapMs)}</span>
         <span class="fb-badge mono" style="color:var(--warn)">+${daily.rewardCredits} CR</span>
         ${daily.completed ? `<span class="fb-badge accent">${iconSvg('check', 12)}Cleared</span>` : ''}
-      </div>
-      <div class="daily-row-right">
         <span class="fb-badge mono">${profile.streakDays}d streak</span>
       </div>
     `
@@ -377,7 +377,7 @@ export class GameOverlays {
           el.classList.toggle('selected', isMatch)
           el.querySelector('.fb-check')?.classList.toggle('checked', isMatch)
         }
-        playNowBtn.innerHTML = `${iconSvg('play', 14)}<span>Play ${def.city}</span>`
+        playNowBtn.innerHTML = `${iconSvg('play', 17)}<span>Play ${def.city}</span>`
         renderPreview(id)
         if (this.boardMetric === 'lap' || this.boardMetric === 'race') void this.loadBoard()
       }
@@ -441,7 +441,7 @@ export class GameOverlays {
     playNowBtn.type = 'button'
     playNowBtn.className = 'btn primary'
     playNowBtn.id = 'btn-play-now'
-    playNowBtn.innerHTML = `${iconSvg('play', 14)}<span>Play ${TRACK_DEF_MAP[this.selectedTrack].city}</span>`
+    playNowBtn.innerHTML = `${iconSvg('play', 17)}<span>Play ${TRACK_DEF_MAP[this.selectedTrack].city}</span>`
     playNowBtn.onclick = () => this.cb.onPlayQuick(this.selectedTrack, this.selectedLaps)
 
     rightActions.append(lapSeg, playNowBtn)
@@ -508,7 +508,7 @@ export class GameOverlays {
 
     friendsBar.append(joinGroup, botsBtn)
 
-    launch.append(preview, strip, actions, dailyRow, friendsBar)
+    launch.append(dailyRow, preview, strip, actions, friendsBar)
     bottomDock.appendChild(launch)
 
     wrap.append(topBar, this.buildHomeBoard(profile), bottomDock)
@@ -716,7 +716,7 @@ export class GameOverlays {
   private buildHomeBoard(profile: PlayerProfile): HTMLDivElement {
     this.boardProfile = profile
     const board = document.createElement('div')
-    board.className = 'panel home-board pointer-on'
+    board.className = 'home-board pointer-on'
     board.id = 'home-board'
 
     const tabs = document.createElement('div')
